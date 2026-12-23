@@ -10,17 +10,17 @@ A streaming-style movie rental website built with **ASP.NET Razor pages** and **
 
 **Home page: search bar, featured movie and genre rows**
 
-![Home page](screenshots/01-home.png)
-![Genre rows](screenshots/02-genre-rows.png)
+![Home page](Screenshots/01-home.png)
+![Genre rows](Screenshots/02-genre-rows.png)
 
 **Movie details: cast, store availability, loan history and rental statistics**
 
-![Details page](screenshots/03-details.png)
-![Rental statistics](screenshots/04-details-stats.png)
+![Details page](Screenshots/03-details.png)
+![Rental statistics](Screenshots/04-details-stats.png)
 
 **Create movie form with validation**
 
-![Create page](screenshots/05-create.png)
+![Create page](Screenshots/05-create.png)
 
 ## Features
 
