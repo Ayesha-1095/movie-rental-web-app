@@ -1,0 +1,234 @@
+@using WebMatrix.Data
+
+@{
+    ViewBag.Title = "Details Page";
+    
+    // Connect to the movie rental database (connection name from Web.config)
+    var db = Database.Open("movierental");
+    var sql = "SELECT  * FROM movies WHERE movie_id = @0";
+    
+    // Read the id from the address. If it is not a number, id stays 0 and "Identifier not valid" shows.
+    var id = 0;
+    try
+    {
+        id = Convert.ToInt32(Request.QueryString["id"]);
+    }
+    catch (Exception)
+    {
+        // the id is not a number, so id stays 0 and the page shows "Identifier not valid"
+    }
+    
+    // The movie itself: one row, so QuerySingle
+    var data = db.QuerySingle(sql, id);
+    
+    // Genres of this movie: many rows, so Query and a loop of badges
+    var gSql = "SELECT g.genre_name " +
+               "FROM movie_genres mg  " +
+               "JOIN genres g " +
+               "ON mg.genre_id = g.genre_id " +
+               "WHERE mg.movie_id = @0";
+    var genres = db.Query(gSql, id);
+    
+    // Cast: STRING_AGG joins all actors into one text, so QueryValue returns that single value
+    var aSql = "SELECT COALESCE(STRING_AGG(concat(a.first_name, ' ', a.last_name, ' (',ma.character_name, ')'),', ' ORDER BY a.last_name), '') AS cast " +
+               "FROM movie_actors ma " +
+               "JOIN actors a " +
+               "ON ma.actor_id = a.actor_id " +
+               "WHERE ma.movie_id = @0";
+    var actors = db.QueryValue(aSql, id);
+    
+    // Copies by store: only copies that are not retired and not currently on loan
+    var cSql = "SELECT s.store_name, COUNT(*) AS copycount " +
+               "FROM copies c " +
+               "JOIN stores s " +
+               "ON c.store_id = s.store_id " +
+               "WHERE c.movie_id = @0 AND c.retired = false AND c.copy_id NOT IN " +
+               "(SELECT ri.copy_id " +
+               "FROM rental_items ri " +
+               "WHERE ri.return_date IS NULL) " +
+               "GROUP BY s.store_name";
+    var copies = db.Query(cSql, id);
+    
+    // Statistics: COUNT, SUM, CASE WHEN and AVG over rental_items. COALESCE gives 0 instead of empty when never rented.
+    var stSql = "SELECT COUNT(*) AS timesrented, " +
+                "COALESCE(SUM(ri.late_fee), 0) AS latefees, " +
+                "COALESCE(SUM(CASE WHEN ri.return_date IS NULL THEN 1 ELSE 0 END), 0) AS onloan, " +
+                "COALESCE(ROUND(AVG(ri.rental_price), 2), 0) AS avgprice " +
+                "FROM rental_items ri " +
+                "JOIN copies c " +
+                "ON ri.copy_id = c.copy_id " +
+                "WHERE c.movie_id = @0";
+    var stats = db.QuerySingle(stSql, id);
+    
+    // Loan history: every rental of any copy of this movie, newest first. Joins rental_items, copies and rentals
+    var loanSql = "SELECT r.rental_date, ri.due_date, ri.return_date, ri.late_fee " +
+                  "FROM rental_items ri " +
+                  "JOIN copies c " +
+                  "ON ri.copy_id = c.copy_id " +
+                  "JOIN rentals r " +
+                  "ON ri.rental_id = r.rental_id " +
+                  "WHERE c.movie_id = @0 " +
+                  "ORDER BY  r.rental_date DESC";
+    var loans = db.Query(loanSql, id);
+}
+
+<link rel="stylesheet" href="~/Content/reeldeal.css" />
+
+@* Show the movie only if the id matched a movie in the database *@
+@if (data != null)
+{
+    <section class="rd-d-hero">
+        <div class="rd-d-bg" style="background-image:url('@PosterUrl(data.poster_filename)')"></div>
+        <div class="rd-d-body row g-4 align-items-center">
+            <div class="col-md-3 col-8">
+                @* The movie's own poster. The Canva placeholder is used when the movie has no poster file *@
+                <img src="@PosterUrl(data.poster_filename)" alt="Poster for @data.title"
+                     onerror="this.onerror=null;this.src='/Image/Placeholder.jpg';"
+                     class="rd-d-poster"/>
+            </div>
+            <div class="col-md-9">
+                <h1 class="rd-d-title">@data.title</h1>
+                <div class="rd-meta-line mb-2">
+                    <span class="rd-chip">@data.classification</span>
+                    @data.release_year | @data.runtime_minutes minutes | @data.rental_price.ToString("C") per rental
+                </div>
+                @* One pill per genre *@
+                <div>
+                    @foreach (var g in genres)
+                    {
+                        <span class="badge bg-warning text-dark me-1 mb-2">@g.genre_name</span>
+                    }
+                </div>
+                <p class="rd-d-desc">@data.description</p>
+                <a href="/Movies/Index" class="btn btn-secondary">Back to list</a>
+            </div>
+        </div>
+    </section>
+
+    <div class="row g-4">
+        <div class="col-lg-8">
+            <div class="rd-block">
+                <h3 class="rd-h">Cast</h3>
+                @* No actors in the database for this movie: show a message instead of an empty line *@
+                @if (actors == "")
+                {
+                    <p class="text-muted">No cast listed</p>
+                }
+                else
+                {
+                    <p class="rd-cast">@actors</p>
+                }
+            </div>
+
+            <div class="rd-block">
+                <h3 class="rd-h">Loan history</h3>
+                @* One row per loan, newest first. A NULL return date means the copy is still on loan *@
+                @if (loans.Count() > 0)
+                {
+                    <div class="rd-panel p-2">
+                        <table class="table rd-table">
+                            <thead>
+                                <tr>
+                                    <th>Rented</th>
+                                    <th>Due</th>
+                                    <th>Returned</th>
+                                    <th>Late fee</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var l in loans)
+                                {
+                                    <tr>
+                                        <td>@l.rental_date.ToString("d")</td>
+                                        <td>@l.due_date.ToString("d")</td>
+                                        <td>
+                                            @if (l.return_date == null)
+                                            {
+                                                <span class="text-muted">Not returned yet</span>
+                                            }
+                                            else
+                                            {
+                                                <span>@l.return_date.ToString("d")</span>
+                                            }
+                                        </td>
+                                        <td>@(l.late_fee == null ? "none" : l.late_fee.ToString("C"))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else
+                {
+                    <p class="text-muted">No loans recorded for this movie.</p>
+                }
+            </div>
+        </div>
+
+        <div class="col-lg-4">
+            <div class="rd-block">
+                <h3 class="rd-h">Copies available by store</h3>
+                @* Show the stores, or a message when no copy is available *@
+                @if (copies.Count() > 0)
+                {
+                    foreach (var c in copies)
+                    {
+                        <div class="rd-store"><span>@c.store_name</span><strong>@c.copycount</strong></div>
+                    }
+                }
+                else
+                {
+                    <p class="text-muted">No copies available right now.</p>
+                }
+            </div>
+
+            <div class="rd-block">
+                <h3 class="rd-h">Rental statistics</h3>
+                @* Never rented: show a message instead of empty numbers *@
+                @if (stats.timesrented == 0)
+                {
+                    <p class="text-muted">This movie has never been rented.</p>
+                }
+                else
+                {
+                    <div class="rd-stats">
+                        <div class="rd-stat"><div class="rd-stat-val">@stats.timesrented</div><div class="rd-stat-label">Times rented</div></div>
+                        <div class="rd-stat"><div class="rd-stat-val">@stats.latefees.ToString("C")</div><div class="rd-stat-label">Late fees collected</div></div>
+                        <div class="rd-stat"><div class="rd-stat-val">@stats.onloan</div><div class="rd-stat-label">Currently on loan</div></div>
+                        <div class="rd-stat"><div class="rd-stat-val">@stats.avgprice.ToString("C")</div><div class="rd-stat-label">Average price paid</div></div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    @* No movie found for this id (wrong, missing or non-numeric id) *@
+    <h2 class="h5 text-danger text-center">Identifier not valid</h2>
+    <p class="text-center">Please go back to the list and choose a movie.</p>
+    <div class="text-center">
+        <a href="/Movies/Index" class="btn btn-secondary">Back to list</a>
+    </div>
+}
+
+
+@functions {
+    // Poster image for a movie: its own poster file, or the placeholder when the database has none
+    public string PosterUrl(object fileName)
+    {
+        var s = fileName as string;
+        return string.IsNullOrEmpty(s) ? "/Image/Placeholder.jpg" : "/Image/posters/" + s;
+    }
+}
+
+@* Resources used on this page:
+   Bootstrap documentation, cards: https://getbootstrap.com/docs/5.3/components/card/
+   Bootstrap documentation, badges: https://getbootstrap.com/docs/5.3/components/badge/
+   Bootstrap documentation, buttons: https://getbootstrap.com/docs/5.3/components/buttons/
+   Bootstrap documentation, typography: https://getbootstrap.com/docs/5.3/content/typography/
+   Bootstrap documentation, sizing: https://getbootstrap.com/docs/5.3/utilities/sizing/
+   Bootstrap documentation, spacing: https://getbootstrap.com/docs/5.3/utilities/spacing/
+   Bootstrap documentation, grid: https://getbootstrap.com/docs/5.3/layout/grid/
+   The placeholder poster was made by me in Canva (https://www.canva.com), edited from the "Movie Night" template 
+*@

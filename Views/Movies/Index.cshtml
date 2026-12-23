@@ -1,0 +1,206 @@
+@using WebMatrix.Data
+
+@{
+    ViewBag.Title = "Index Page";
+    
+    // Connect to the movie rental database (name from Web.config)
+    var db = Database.Open("movierental");
+    
+    // Read every form value first. Null (first visit) becomes an empty text.
+    var searchText = Request.Form["searchText"];
+    if (searchText == null) {searchText = "";}
+    var actorName = Request.Form["actorName"];
+    if (actorName == null) {actorName = "";}
+    var genreId = Request.Form["genreId"];
+    if (genreId == null) {genreId = "";}
+    
+    var sort = Request.Form["sortOrder"];
+    // Sort word is joined into the SQL (a placeholder cannot hold ASC/DESC), so only allow ASC or DESC
+    if (sort != "DESC") {sort = "ASC";}
+    
+    // One query for all filters: title (@0), actor (@1), genre (@2) and sort.
+    // An empty actor box matches every actor, and an empty genre switches
+    // the genre filter off.
+    var sql = "SELECT * FROM movies m " +
+              "WHERE m.title ILIKE CONCAT('%', @0, '%') " +
+              "AND (@1 = '' OR m.movie_id IN (SELECT ma.movie_id FROM movie_actors ma " +
+              "JOIN actors a ON ma.actor_id = a.actor_id " +
+              "WHERE (a.first_name ILIKE CONCAT('%',@1, '%')) OR a.last_name ILIKE CONCAT('%', @1, '%'))) " +
+              "AND (@2 = '' OR m.movie_id IN (SELECT mg.movie_id FROM movie_genres mg " +
+              "WHERE mg.genre_id = CAST(@2 AS integer))) " +
+              "ORDER BY m.title " + sort;
+    
+    // Run the filters; values are passed in the order @0, @1, @2
+    var data = db.Query(sql, searchText, actorName, genreId);
+    
+    // Genres for the drop-down
+    var genreSql = "SELECT genre_id, genre_name FROM genres ORDER BY genre_name";
+    var genres = db.Query(genreSql);
+
+    // Genres of one movie (used for the hero banner)
+    var cgSql = "SELECT g.genre_name FROM movie_genres mg " +
+                "JOIN genres g ON mg.genre_id = g.genre_id " +
+                "WHERE mg.movie_id = @0";
+
+    // Home page only: the featured movie (newest release) for the hero banner
+    var featured = db.QuerySingle("SELECT * FROM movies ORDER BY release_year DESC, title LIMIT 1");
+
+    // Home page only: the movies of one genre, newest first (one row of posters per genre)
+    var rowSql = "SELECT m.movie_id, m.title, m.release_year, m.classification, m.poster_filename " +
+                 "FROM movies m " +
+                 "JOIN movie_genres mg ON m.movie_id = mg.movie_id " +
+                 "WHERE mg.genre_id = @0 " +
+                 "ORDER BY m.release_year DESC, m.title";
+}
+
+<link rel="stylesheet" href="~/Content/reeldeal.css" />
+
+@* Search bar: posts back to this page. The field names are the same as before *@
+<form method="post" action="/Movies/Index" class="rd-panel rd-filter">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+            <label for="searchText" class="form-label">Title</label>
+            <input id="searchText" type="text" name="searchText" class="form-control"
+                   placeholder="Search here"
+                   value="@Request.Form["searchText"]"/>
+        </div>
+        <div class="col-md-3">
+            <label for="actorName" class="form-label">Actor</label>
+            <input id="actorName" type="text" name="actorName" class="form-control"
+                   placeholder="Actor name"
+                   value="@Request.Form["actorName"]"/>
+        </div>
+        <div class="col-md-2">
+            <label for="sortOrder" class="form-label">Sort</label>
+            @* Keeps the chosen sort selected after searching *@
+            <select id="sortOrder" name="sortOrder" class="form-select">
+                <option value="ASC" @(sort == "ASC" ? "selected" : "")>A to Z</option>
+                <option value="DESC" @(sort == "DESC" ? "selected" : "")>Z to A</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label for="genreId" class="form-label">Genre</label>
+            <select id="genreId" name="genreId" class="form-select">
+                <option value="">All genres</option>
+                @foreach (var g in genres)
+                {
+                    <option value="@g.genre_id"  @(g.genre_id.ToString() == genreId ? "selected": "")>@g.genre_name</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+            <button type="submit" class="btn btn-primary">Search</button>
+            <a href="/Movies/Create" class="btn btn-secondary">+ Create</a>
+        </div>
+    </div>
+</form>
+
+@if (IsPost)
+{
+    @* After a search: a grid of posters, or a message when nothing matches *@
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h5 mb-0">Search results <span class="rd-row-count">(@data.Count())</span></h2>
+        <a href="/Movies/Index" class="btn btn-secondary btn-sm">Back to browse</a>
+    </div>
+
+    if (data.Count() > 0)
+    {
+        <div class="rd-grid">
+            @foreach (var row in data)
+            {
+                <a class="rd-tile" href="/Movies/Details?id=@row.movie_id">
+                    <img class="rd-tile-img" src="@PosterUrl(row.poster_filename)" onerror="this.onerror=null;this.src='/Image/Placeholder.jpg';" alt="Poster for @row.title" loading="lazy"/>
+                    <span class="rd-tile-title">@row.title</span>
+                    <span class="rd-tile-meta">@row.release_year | @row.classification</span>
+                </a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="rd-panel p-4"><p class="text-danger text-center mb-0">No items matched your search!</p></div>
+    }
+}
+else
+{
+    @* Home page: a hero banner for the newest movie, then one row of posters per genre *@
+    if (featured != null)
+    {
+        var heroGenres = db.Query(cgSql, featured.movie_id);
+
+        <section class="rd-hero">
+            <div class="rd-hero-bg" style="background-image:url('@PosterUrl(featured.poster_filename)')"></div>
+            <div class="rd-hero-body">
+                <div class="rd-hero-text">
+                    <p class="rd-eyebrow">Featured</p>
+                    <h1 class="rd-hero-title">@featured.title</h1>
+                    <div class="rd-meta-line">
+                        <span class="rd-chip">@featured.classification</span>
+                        @featured.release_year | @featured.runtime_minutes min
+                    </div>
+                    <div class="mt-2">
+                        @foreach (var hg in heroGenres)
+                        {
+                            <span class="badge bg-warning text-dark me-1">@hg.genre_name</span>
+                        }
+                    </div>
+                    <p class="rd-hero-desc">@featured.description</p>
+                    <a href="/Movies/Details?id=@featured.movie_id" class="btn btn-primary btn-lg">More Details</a>
+                </div>
+                <img class="rd-hero-poster" src="@PosterUrl(featured.poster_filename)" onerror="this.onerror=null;this.src='/Image/Placeholder.jpg';" alt="Poster for @featured.title"/>
+            </div>
+        </section>
+    }
+
+    foreach (var g in genres)
+    {
+        IEnumerable<dynamic> rowMovies = db.Query(rowSql, (object)g.genre_id);
+
+        if (rowMovies.Count() > 0)
+        {
+            <section class="rd-row">
+                <div class="rd-row-head">
+                    <h2>@g.genre_name</h2>
+                    <span class="rd-row-count">@rowMovies.Count() titles</span>
+                </div>
+                <div class="rd-scroll-wrap">
+                    <button type="button" class="rd-arrow rd-arrow-left" aria-label="Scroll left"
+                            onclick="this.parentElement.querySelector('.rd-scroller').scrollBy({left: -640, behavior: 'smooth'})">&#8249;</button>
+                    <div class="rd-scroller">
+                        @foreach (var m in rowMovies)
+                        {
+                        <a class="rd-tile" href="/Movies/Details?id=@m.movie_id">
+                            <img class="rd-tile-img" src="@PosterUrl(m.poster_filename)" onerror="this.onerror=null;this.src='/Image/Placeholder.jpg';" alt="Poster for @m.title" loading="lazy"/>
+                            <span class="rd-tile-title">@m.title</span>
+                            <span class="rd-tile-meta">@m.release_year | @m.classification</span>
+                        </a>
+                        }
+                    </div>
+                    <button type="button" class="rd-arrow rd-arrow-right" aria-label="Scroll right"
+                            onclick="this.parentElement.querySelector('.rd-scroller').scrollBy({left: 640, behavior: 'smooth'})">&#8250;</button>
+                </div>
+            </section>
+        }
+    }
+}
+
+@functions {
+    // Poster image for a movie: its own poster file, or the placeholder when the database has none
+    public string PosterUrl(object fileName)
+    {
+        var s = fileName as string;
+        return string.IsNullOrEmpty(s) ? "/Image/Placeholder.jpg" : "/Image/posters/" + s;
+    }
+}
+
+@* Resources used on this page:
+   Bootstrap documentation, cards: https://getbootstrap.com/docs/5.3/components/card/
+   Bootstrap documentation, badges: https://getbootstrap.com/docs/5.3/components/badge/
+   Bootstrap documentation, forms: https://getbootstrap.com/docs/5.3/forms/overview/
+   Bootstrap documentation, typography: https://getbootstrap.com/docs/5.3/content/typography/
+   Bootstrap documentation, buttons: https://getbootstrap.com/docs/5.3/components/buttons/
+   Bootstrap documentation, spacing: https://getbootstrap.com/docs/5.3/utilities/spacing/
+   Bootstrap documentation, grid: https://getbootstrap.com/docs/5.3/layout/grid/
+   Bootstrap documentation, flex: https://getbootstrap.com/docs/5.3/utilities/flex/
+   The placeholder poster was made by me in Canva (https://www.canva.com), edited from the "Movie Night" template 
+*@

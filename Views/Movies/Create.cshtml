@@ -1,0 +1,153 @@
+@using WebMatrix.Data
+@{
+    ViewBag.Title = "Create Page";
+    
+    // Connect to the movie rental database (connection name from Web.config)
+    var db
+        = Database.Open("movierental");
+    // Run this only when the form was submitted (Save was pressed)
+    if (IsPost)
+    {
+        // read every form value once into a variable
+        var title = Request.Form["title"];
+        var releaseYear = Convert.ToInt32(Request.Form["releaseYear"]);
+        var runtimeMinutes = Convert.ToInt32(Request.Form["runtimeMinutes"]);
+        var classification = Request.Form["classification"];
+        var rentalPrice = Convert.ToDecimal(Request.Form["rentalPrice"]);
+        var description = Request.Form["description"];
+        var posterFilename = Request.Form["posterFilename"];
+        
+        // valid stays true unless one of the checks below fails
+        var valid = true;
+        
+        // server-side check 1: classification must be one of the allowed values
+        if (classification != "G" && classification != "M" && classification != "MA15+" && classification != "PG" && classification != "R18+")
+        {
+            valid = false;
+        } 
+        
+        // server-side check 2: numbers must stay inside the allowed ranges
+        if (releaseYear < 1950 || releaseYear > 2030 ||
+            runtimeMinutes < 40 || runtimeMinutes > 300 ||
+            rentalPrice < 0 || rentalPrice > 999.99m) 
+        {
+            valid = false;
+        }
+        // Save the movie only if all the checks passed
+        if (valid)
+        {
+            try
+            {
+                // Insert the new movie. RETURNING gives back the new movie_id
+                var iSql = "INSERT INTO movies (title, release_year, runtime_minutes, classification, rental_price, description, poster_filename) " +
+                           "VALUES (@0, @1,  @2, @3, @4, @5, @6) " +
+                           "RETURNING movie_id";
+        
+                var data = db.QueryValue(iSql, title, releaseYear,
+                    runtimeMinutes, classification, rentalPrice, description,
+                    posterFilename);
+                // Go to the Details page of the new movie
+                if (data > 0)
+                {
+                    Response.Redirect("/Movies/Details?id=" + data);
+                }
+            }
+            catch (Exception e)
+            {
+                // The database gave an error, so show it and say the entry was not saved
+                <div class="alert alert-danger alert-dismissible">
+                    Exception: @e.Message (Entry not saved!)
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            }
+        }
+        else
+        {
+            // invalid value: skip the INSERT and tell the user
+            <div class="alert alert-danger alert-dismissible">
+                Some values are not valid. Entry not saved!
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        }
+        
+    }
+}
+<link rel="stylesheet" href="~/Content/reeldeal.css" />
+<h1 class="mt-3 h2">Create Movie</h1>
+
+@* Form for a new movie. It posts back to this same page. The value attributes keep what the user typed if the save fails *@
+<form method="post" action="/Movies/Create" class="rd-panel p-4 mb-4">
+    <div class="row mt-3">
+        <div class="col-12">
+            <label for="title" class="form-label">Title</label>
+            <input id="title" type="text" name="title" class="form-control mw-100" required
+                   maxlength="150" value="@Request.Form["title"]"/>
+        </div>
+    </div>
+    
+    @* Number fields and the classification list *@
+    <div class="row mt-3">
+        <div class="col-3">
+            <label for="releaseYear" class="form-label">Release Year</label>
+            <input id="releaseYear" type="number" name="releaseYear" class="form-control"
+                   required min="1950" max="2030" value="@Request.Form["releaseYear"]"/>
+        </div>
+        <div class="col-3">
+            <label for="runtimeMinutes" class="form-label">Runtime minutes</label>
+            <input id="runtimeMinutes" type="number" name="runtimeMinutes" class="form-control"
+                   required min="40" max="300" value="@Request.Form["runtimeMinutes"]"/>
+        </div>
+        <div class="col-3">
+            <label for="classification" class="form-label">Classification</label>
+            @* Classification list with only the allowed values. selected keeps the choice after a failed save *@
+            <select id="classification" name="classification"
+                    class="form-select" required>
+                <option value="">Select...</option>
+                <option value="G" @(Request.Form["classification"] == "G"? "selected" : "")>G</option>
+                <option value="M" @(Request.Form["classification"] == "M"? "selected" : "")>M</option>
+                <option value="MA15+" @(Request.Form["classification"] == "MA15+"? "selected" : "")>MA15+</option>
+                <option value="PG" @(Request.Form["classification"] == "PG"? "selected" : "")>PG</option>
+                <option value="R18+" @(Request.Form["classification"] == "R18+"? "selected" : "")>R18+</option>
+            </select>
+        </div>
+        <div class="col-3">
+            <label for="rentalPrice" class="form-label">Rental Price</label>
+            <input id="rentalPrice" type="number" name="rentalPrice" step="0.01"
+                   min="0" max="999.99" class="form-control" value="@Request.Form["rentalPrice"]" required/>
+        </div>
+    </div>
+    <div class="row mt-3">
+        <div class="col-12">
+            <label for="description" class="form-label">Description</label>
+            <textarea id="description" name="description" rows="4" maxlength="1000"
+                    required class="form-control mw-100">@Request.Form["description"]</textarea>
+        </div>
+    </div>
+    <div class="row mt-3">
+        <div class="col-12">
+            @* Poster file name is optional, because the database allows it to be empty *@
+            <label for="posterFilename" class="form-label">Poster file name</label>
+            <input id="posterFilename" type="text" name="posterFilename"
+                   maxlength="255" class="form-control mw-100" value="@Request.Form["posterFilename"]"/>
+            <div class="form-text">Optional. Example: inception.jpg (poster files live in /Image/posters).</div>
+        </div>
+    </div>
+    <div class="row mt-3">
+        <div class="text-end">
+            @* Save button and a link back to the movie list *@
+            <button type="submit" name="save" class="btn btn-primary">Save</button>
+            <a href="/Movies/Index" class="btn btn-secondary">Back to list</a>
+        </div>
+    </div>
+</form>
+
+@* Resources used on this page:
+   Bootstrap documentation, forms: https://getbootstrap.com/docs/5.3/forms/overview/
+   Bootstrap documentation, alerts: https://getbootstrap.com/docs/5.3/components/alerts/
+   Bootstrap documentation, buttons: https://getbootstrap.com/docs/5.3/components/buttons/
+   Bootstrap documentation, typography: https://getbootstrap.com/docs/5.3/content/typography/
+   Bootstrap documentation, sizing: https://getbootstrap.com/docs/5.3/utilities/sizing/
+   Bootstrap documentation, grid: https://getbootstrap.com/docs/5.3/layout/grid/
+   Bootstrap documentation, spacing: https://getbootstrap.com/docs/5.3/utilities/spacing/
+   MDN Web Docs, input types and attributes (min, max, step): https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms/HTML5_input_types
+*@
